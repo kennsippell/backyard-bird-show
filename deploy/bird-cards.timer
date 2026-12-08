@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh backyard bird cards each night
+
+[Timer]
+OnCalendar=*-*-* 00:05:00
+Persistent=true
+Unit=bird-cards.service
+
+[Install]
+WantedBy=timers.target

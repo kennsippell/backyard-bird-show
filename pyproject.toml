@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "backyard-bird-cards"
+version = "0.1.0"
+description = "Daily, locally rendered bird detection cards for a photo frame"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=3.7.0",
+    "Pillow>=10.1",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+bird-cards = "bird_cards.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

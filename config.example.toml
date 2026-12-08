@@ -1,0 +1,21 @@
+[site]
+name = "Winnipeg"
+display_address = "Your chosen display text"
+timezone = "America/Winnipeg"
+
+[birdnet_go]
+base_url = "http://127.0.0.1:8080"
+username = "birdnet-client"
+password_env = "BIRDNET_GO_PASSWORD"
+page_size = 1000
+
+[images]
+provider = "google-gemini"
+model = "gemini-3.1-flash-image"
+api_key_env = "GEMINI_API_KEY"
+max_generations_per_month = 20
+
+[paths]
+output_dir = "/srv/bird-cards/output"
+cache_dir = "/srv/bird-cards/cache"
+state_db = "/var/lib/bird-cards/state.sqlite3"
