@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`bird-cards` is a nightly one-shot job that runs on a Raspberry Pi next to BirdNET-Go. It pulls the last 14 local calendar days of detections from BirdNET-Go's HTTP API, keeps those at confidence ≥ 0.75, and renders one 1920×1080 PNG "card" per species (or a single quiet-backyard card if none) into a folder that a photo frame (Fotoo) reads over a network share. Species portraits and ID cues are generated once via Google Gemini and cached forever.
+
+Deployment: one copy per site (Winnipeg and Kenora Pis), each with its own `/etc/bird-cards/site.toml`, run by `deploy/bird-cards.timer` at 00:05 local time. See README.md for Pi install steps.
+
+## Commands
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e '.[test]'
+pytest                                   # all tests
+pytest tests/test_service.py::test_cached_portrait_is_reused_on_next_update   # single test
+bird-cards --config config.toml          # run locally (config.toml is gitignored; copy from config.example.toml)
+```
+
+`launch-local-birdnet.sh` sets up BirdNET-Go itself via Docker (bound to 127.0.0.1:8080); it is not part of the Python package.
+
+## Architecture
+
+Pipeline in `src/bird_cards/service.py::update_cards`, everything else is a component it wires together:
+
+1. `config.py` — loads TOML into a frozen `Config`. Secrets (Gemini key, BirdNET-Go password) come from env vars named in the TOML (`api_key_env`, `password_env`), never the TOML itself. `min_confidence` and `window_days` are dataclass defaults, not TOML settings. Only the `google-gemini` provider is accepted.
+2. `detections.py` — `BirdNetGoClient` uses stdlib `urllib` only. Paginates `/api/v2/detections`, tolerates both list and `{data, total}` response shapes, and on 401 logs in via `/api/v2/auth/login` + redirect (cookie jar) and retries.
+3. `service._aggregate` — filters by local date (converted to site timezone) and confidence, groups by slug of scientific name.
+4. `generator.py` — `GoogleImageGenerator` calls `client.interactions.create` and returns image bytes + text cues. Prompts must not include address, site name, or detection data (privacy promise in README). It is constructed lazily, so runs where everything is cached need no API key. Requests time out after `REQUEST_TIMEOUT_SECONDS`. There is deliberately no local spending cap: cost control is left to Google's rate limits and the account's billing budget.
+5. `render.py` — Pillow rendering styled after `card-design.png`. Uses the bundled Libre Baskerville variable fonts in `src/bird_cards/fonts/` (OFL, shipped as package data), not system fonts; `_font` picks the file and sets weight 400 or 600 (SemiBold). Portraits/scenes are multiplied onto the paper after `_whiten_background` so the generated paper colour disappears. Cue text is parsed by `_cue_lines` (drops intro lines and list markers) and shown as one paragraph.
+
+Cache layout under `cache_dir`: `portraits/<slug>.png`, `metadata/<slug>.json` (cues + model), `scenes/quiet-backyard.png`. Both portrait and metadata must exist to count as cached.
+
+Output is atomic: cards render into a temp staging dir inside `output_dir`, then `_commit_cards` moves them in and deletes stale `bird-*.png` / `quiet-backyard.png`. Cached portraits are never pruned. Output file naming (`bird-<slug>.png`, `quiet-backyard.png`) is relied on by the pruning logic.
+
+## Testing
+
+Tests in `tests/test_service.py` inject `FakeDetector` / `FakeGenerator` through `update_cards(config, now=..., detector=..., generator=...)` and monkeypatch `BirdNetGoClient._request` for API parsing — no network or API key needed. Use the same injection points for new tests.

@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
-from bird_cards.budget import GenerationBudget
 from bird_cards.config import Config
 from bird_cards.detections import BirdNetGoClient, Detection
 from bird_cards.generator import GeneratedPortrait, GoogleImageGenerator
@@ -61,7 +60,6 @@ def _generate_cached(
     cache_dir: Path,
     key: str,
     generator_factory: Callable[[], GoogleImageGenerator],
-    budget: GenerationBudget,
     common_name: str,
     scientific_name: str,
 ) -> tuple[Path, str]:
@@ -70,7 +68,6 @@ def _generate_cached(
     if portrait.is_file() and metadata.is_file():
         return portrait, _cues_from_file(metadata)
 
-    budget.reserve()
     generator = generator_factory()
     result: GeneratedPortrait = generator.generate_portrait(common_name, scientific_name)
     _save_portrait(result.image_bytes, portrait)
@@ -89,12 +86,10 @@ def _generate_cached(
 def _generate_quiet_scene(
     cache_dir: Path,
     generator_factory: Callable[[], GoogleImageGenerator],
-    budget: GenerationBudget,
 ) -> Path:
     path = cache_dir / "scenes" / "quiet-backyard.png"
     if path.is_file():
         return path
-    budget.reserve()
     generator = generator_factory()
     result = generator.generate_quiet_scene()
     _save_portrait(result.image_bytes, path)
@@ -164,9 +159,6 @@ def update_cards(
     detections = detector.list_detections(start, end)
     species = _aggregate(detections, config.min_confidence, start, end, config.timezone)
 
-    budget = GenerationBudget(
-        config.state_db, config.max_generations_per_month, config.timezone
-    )
     generator_instance = generator
 
     def get_generator() -> GoogleImageGenerator:
@@ -180,7 +172,7 @@ def update_cards(
     staging = Path(tempfile.mkdtemp(prefix=".bird-cards-", dir=config.output_dir))
     try:
         if not species:
-            scene = _generate_quiet_scene(config.cache_dir, get_generator, budget)
+            scene = _generate_quiet_scene(config.cache_dir, get_generator)
             render_quiet_card(
                 scene,
                 staging / "quiet-backyard.png",
@@ -193,7 +185,6 @@ def update_cards(
                     config.cache_dir,
                     key,
                     get_generator,
-                    budget,
                     item["common_name"],
                     item["scientific_name"],
                 )

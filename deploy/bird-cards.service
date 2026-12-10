@@ -16,7 +16,7 @@ StartLimitBurst=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/srv/bird-cards /var/lib/bird-cards
+ReadWritePaths=/srv/bird-cards
 
 [Install]
 WantedBy=multi-user.target

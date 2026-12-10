@@ -22,10 +22,8 @@ class Config:
     page_size: int
     image_model: str
     image_api_key: str
-    max_generations_per_month: int
     output_dir: Path
     cache_dir: Path
-    state_db: Path
     min_confidence: float = 0.75
     window_days: int = 14
 
@@ -63,18 +61,12 @@ def load_config(path: Path) -> Config:
     if not isinstance(page_size, int) or not 1 <= page_size <= 1000:
         raise ConfigurationError("[birdnet_go].page_size must be between 1 and 1000")
 
-    max_generations = images.get("max_generations_per_month", 20)
-    if not isinstance(max_generations, int) or max_generations < 0:
-        raise ConfigurationError("[images].max_generations_per_month must be 0 or greater")
-
     provider = images.get("provider", "google-gemini")
     if provider != "google-gemini":
         raise ConfigurationError("Only the google-gemini image provider is currently supported")
 
     api_key_env = _required(images, "api_key_env", "images")
     api_key = os.environ.get(api_key_env, "").strip()
-    if not api_key:
-        api_key = ""
 
     password_env = detector.get("password_env", "")
     if not isinstance(password_env, str):
@@ -91,8 +83,6 @@ def load_config(path: Path) -> Config:
         page_size=page_size,
         image_model=images.get("model", "gemini-3.1-flash-image"),
         image_api_key=api_key,
-        max_generations_per_month=max_generations,
         output_dir=Path(_required(paths, "output_dir", "paths")),
         cache_dir=Path(_required(paths, "cache_dir", "paths")),
-        state_db=Path(_required(paths, "state_db", "paths")),
     )

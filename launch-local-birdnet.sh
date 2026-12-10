@@ -26,7 +26,7 @@ if ! grep -Fq '127.0.0.1:${WEB_PORT:-8080}:8080' docker-compose.yml; then
   exit 1
 fi
 
-  touch .env
+touch .env
 add_default() {
   grep -q "^$1=" .env || printf '%s=%s\n' "$1" "$2" >> .env
 }
