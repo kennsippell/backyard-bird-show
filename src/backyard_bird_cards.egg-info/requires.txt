@@ -1,4 +1,4 @@
-google-genai>=1.0.0
+google-genai>=3.7.0
 Pillow>=10.1
 
 [test]

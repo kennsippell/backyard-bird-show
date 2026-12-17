@@ -9,6 +9,12 @@ from dataclasses import dataclass
 log = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 120
+# Waits before retrying a 5xx (e.g. 503 "high demand"). Failed requests are not
+# billed; 429 (quota) is never retried. systemd retries the whole run later too.
+SERVER_ERROR_RETRY_DELAYS_SECONDS = (15, 60)
+# v1 rejects response_modalities ("only available in v1beta"), which is needed to
+# make the image model reliably return identification-cue text.
+INTERACTIONS_API_VERSION = "v1beta"
 
 
 @dataclass(frozen=True)
@@ -60,9 +66,28 @@ class GoogleImageGenerator:
             "three lines, one cue per line, with no introduction, numbering, or bullets."
         )
         result = self._generate(prompt, f"portrait of {common_name}")
-        if not result.identification_cues:
-            log.warning("Gemini returned no identification cues for %s", common_name)
-        return result
+        if result.identification_cues:
+            return result
+        log.warning("Gemini returned no identification cues for %s; asking for them separately", common_name)
+        try:
+            cues = self.generate_cues(common_name, scientific_name)
+        except GenerationError as error:
+            log.warning("Could not get identification cues for %s: %s", common_name, error)
+            cues = ""
+        return GeneratedPortrait(image_bytes=result.image_bytes, identification_cues=cues)
+
+    def generate_cues(self, common_name: str, scientific_name: str) -> str:
+        """Text-only request for field cues; much cheaper than a portrait."""
+        prompt = (
+            f"Give three concise, accurate field identification cues for the bird "
+            f"species {common_name} ({scientific_name}): exactly three lines, one cue "
+            "per line, with no introduction, numbering, or bullets."
+        )
+        interaction = self._create(prompt, f"identification cues for {common_name}", ["text"])
+        cues = _all_output_text(interaction)
+        if not cues:
+            raise GenerationError(f"Gemini returned no identification cues for {common_name}")
+        return cues
 
     def generate_quiet_scene(self) -> GeneratedPortrait:
         prompt = (
@@ -73,22 +98,9 @@ class GoogleImageGenerator:
         return self._generate(prompt, "quiet backyard scene")
 
     def _generate(self, prompt: str, subject: str) -> GeneratedPortrait:
-        log.info("Requesting %s from %s (timeout %ds)", subject, self._model, REQUEST_TIMEOUT_SECONDS)
-        started = time.monotonic()
-        try:
-            interaction = self._client.interactions.create(model=self._model, input=prompt)
-        except Exception as error:  # APIError, the SDK's RateLimitError, httpx timeouts
-            status = getattr(error, "code", None) or getattr(error, "status_code", None)
-            if status == 429:
-                raise GenerationError(
-                    f"Gemini quota exhausted for {self._model} (HTTP 429): {error}. "
-                    "Image models usually need a billing-enabled project."
-                ) from error
-            raise GenerationError(
-                f"Google image generation failed after "
-                f"{time.monotonic() - started:.0f}s: {type(error).__name__}: {error}"
-            ) from error
-        log.info("Received %s after %.1fs", subject, time.monotonic() - started)
+        # Ask for text explicitly: with no modalities the model sometimes
+        # returns only the image, silently dropping the identification cues.
+        interaction = self._create(prompt, subject, ["text", "image"])
         image = getattr(interaction, "output_image", None)
         if image is None or not image.data:
             raise GenerationError("Google returned no generated image")
@@ -102,6 +114,42 @@ class GoogleImageGenerator:
             raise GenerationError("Google returned malformed image data") from error
         log.debug("Gemini content types: %s", _content_types(interaction))
         return GeneratedPortrait(image_bytes=image_bytes, identification_cues=_all_output_text(interaction))
+
+    def _create(self, prompt: str, subject: str, modalities: list[str]) -> object:
+        log.info("Requesting %s from %s (timeout %ds)", subject, self._model, REQUEST_TIMEOUT_SECONDS)
+        started = time.monotonic()
+        retry_delays = list(SERVER_ERROR_RETRY_DELAYS_SECONDS)
+        while True:
+            try:
+                interaction = self._client.interactions.create(
+                    model=self._model,
+                    input=prompt,
+                    response_modalities=modalities,
+                    # response_modalities is rejected by the default v1 API.
+                    api_version=INTERACTIONS_API_VERSION,
+                )
+                break
+            except Exception as error:  # APIError, the SDK's RateLimitError, httpx timeouts
+                status = getattr(error, "code", None) or getattr(error, "status_code", None)
+                if status == 429:
+                    raise GenerationError(
+                        f"Gemini quota exhausted for {self._model} (HTTP 429): {error}. "
+                        "Image models usually need a billing-enabled project."
+                    ) from error
+                if isinstance(status, int) and 500 <= status < 600 and retry_delays:
+                    delay = retry_delays.pop(0)
+                    log.warning(
+                        "Gemini returned HTTP %d for %s; retrying in %ds", status, subject, delay
+                    )
+                    time.sleep(delay)
+                    continue
+                status_note = f" (HTTP {status})" if isinstance(status, int) else ""
+                raise GenerationError(
+                    f"Google image generation failed after "
+                    f"{time.monotonic() - started:.0f}s{status_note}: {type(error).__name__}: {error}"
+                ) from error
+        log.info("Received %s after %.1fs", subject, time.monotonic() - started)
+        return interaction
 
 
 def _model_output_items(interaction: object) -> list[object]:

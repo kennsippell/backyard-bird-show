@@ -18,7 +18,7 @@ pytest tests/test_service.py::test_cached_portrait_is_reused_on_next_update   # 
 bird-cards --config config.toml          # run locally (config.toml is gitignored; copy from config.example.toml)
 ```
 
-`launch-local-birdnet.sh` sets up BirdNET-Go itself via Docker (bound to 127.0.0.1:8080); it is not part of the Python package.
+`launch-local-birdnet.sh` sets up BirdNET-Go itself via Docker (bound to 127.0.0.1:8080 unless `BIRDNET_BIND_ADDR` is set; `deploy/setup-pi.sh` sets 0.0.0.0 so it is reachable on the LAN); it is not part of the Python package.
 
 ## Architecture
 
@@ -27,10 +27,10 @@ Pipeline in `src/bird_cards/service.py::update_cards`, everything else is a comp
 1. `config.py` — loads TOML into a frozen `Config`. Secrets (Gemini key, BirdNET-Go password) come from env vars named in the TOML (`api_key_env`, `password_env`), never the TOML itself. `min_confidence` and `window_days` are dataclass defaults, not TOML settings. Only the `google-gemini` provider is accepted.
 2. `detections.py` — `BirdNetGoClient` uses stdlib `urllib` only. Paginates `/api/v2/detections`, tolerates both list and `{data, total}` response shapes, and on 401 logs in via `/api/v2/auth/login` + redirect (cookie jar) and retries.
 3. `service._aggregate` — filters by local date (converted to site timezone) and confidence, groups by slug of scientific name.
-4. `generator.py` — `GoogleImageGenerator` calls `client.interactions.create` and returns image bytes + text cues. Prompts must not include address, site name, or detection data (privacy promise in README). It is constructed lazily, so runs where everything is cached need no API key. Requests time out after `REQUEST_TIMEOUT_SECONDS`. There is deliberately no local spending cap: cost control is left to Google's rate limits and the account's billing budget.
+4. `generator.py` — `GoogleImageGenerator` calls `client.interactions.create` and returns image bytes + text cues. Prompts must not include address, site name, or detection data (privacy promise in README). It is constructed lazily, so runs where everything is cached need no API key. Requests time out after `REQUEST_TIMEOUT_SECONDS`. HTTP 5xx (e.g. 503 "high demand") is retried after `SERVER_ERROR_RETRY_DELAYS_SECONDS`; 429 is never retried, and SDK-level retries are disabled. There is deliberately no local spending cap: cost control is left to Google's rate limits and the account's billing budget.
 5. `render.py` — Pillow rendering styled after `card-design.png`. Uses the bundled Libre Baskerville variable fonts in `src/bird_cards/fonts/` (OFL, shipped as package data), not system fonts; `_font` picks the file and sets weight 400 or 600 (SemiBold). Portraits/scenes are multiplied onto the paper after `_whiten_background` so the generated paper colour disappears. Cue text is parsed by `_cue_lines` (drops intro lines and list markers) and shown as one paragraph.
 
-Cache layout under `cache_dir`: `portraits/<slug>.png`, `metadata/<slug>.json` (cues + model), `scenes/quiet-backyard.png`. Both portrait and metadata must exist to count as cached.
+Cache layout under `cache_dir`: `portraits/<slug>.png`, `metadata/<slug>.json` (cues + model), `scenes/quiet-backyard.png`. Both portrait and metadata must exist to count as cached. Portrait requests pass `response_modalities=["text", "image"]` (without it the model may return the image only), which requires `api_version="v1beta"` per request (`INTERACTIONS_API_VERSION`; the SDK default `v1` rejects it with HTTP 400); if cues still come back empty, `generate_cues` makes a cheap text-only request. A cached entry with empty cues gets cues-only regenerated on the next run, keeping its portrait.
 
 Output is atomic: cards render into a temp staging dir inside `output_dir`, then `_commit_cards` moves them in and deletes stale `bird-*.png` / `quiet-backyard.png`. Cached portraits are never pruned. Output file naming (`bird-<slug>.png`, `quiet-backyard.png`) is relied on by the pruning logic.
 

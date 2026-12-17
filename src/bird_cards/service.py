@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -16,8 +17,10 @@ from PIL import Image
 
 from bird_cards.config import Config
 from bird_cards.detections import BirdNetGoClient, Detection
-from bird_cards.generator import GeneratedPortrait, GoogleImageGenerator
+from bird_cards.generator import GeneratedPortrait, GenerationError, GoogleImageGenerator
 from bird_cards.render import SpeciesCard, render_quiet_card, render_species_card
+
+log = logging.getLogger(__name__)
 
 
 def _slug(scientific_name: str) -> str:
@@ -66,7 +69,19 @@ def _generate_cached(
     portrait = cache_dir / "portraits" / f"{key}.png"
     metadata = cache_dir / "metadata" / f"{key}.json"
     if portrait.is_file() and metadata.is_file():
-        return portrait, _cues_from_file(metadata)
+        cues = _cues_from_file(metadata)
+        if cues.strip():
+            return portrait, cues
+        # Portrait cached without cues (the model skipped the text): fetch just
+        # the cues, which is cheap, and keep the portrait.
+        try:
+            cues = generator_factory().generate_cues(common_name, scientific_name)
+        except GenerationError as error:
+            log.warning("Still no identification cues for %s: %s", common_name, error)
+            return portrait, ""
+        data = json.loads(metadata.read_text(encoding="utf-8"))
+        _atomic_json(metadata, {**data, "identification_cues": cues})
+        return portrait, cues
 
     generator = generator_factory()
     result: GeneratedPortrait = generator.generate_portrait(common_name, scientific_name)

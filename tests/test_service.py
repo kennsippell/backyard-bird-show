@@ -29,6 +29,7 @@ class FakeGenerator:
     def __init__(self) -> None:
         self.portrait_calls = 0
         self.scene_calls = 0
+        self.cue_calls = 0
 
     @staticmethod
     def _image() -> bytes:
@@ -42,6 +43,10 @@ class FakeGenerator:
     def generate_portrait(self, common_name: str, scientific_name: str) -> GeneratedPortrait:
         self.portrait_calls += 1
         return GeneratedPortrait(self._image(), "Brown cap; clear whistled song; short bill.")
+
+    def generate_cues(self, common_name: str, scientific_name: str) -> str:
+        self.cue_calls += 1
+        return "Bold white head; huge yellow bill; dark body."
 
     def generate_quiet_scene(self) -> GeneratedPortrait:
         self.scene_calls += 1
@@ -223,3 +228,27 @@ def test_long_species_name_is_never_truncated(tmp_path: Path) -> None:
     for name in ("BLACK-CAPPED CHICKADEE", "NORTHERN ROUGH-WINGED SWALLOW", "EURASIAN COLLARED-DOVE"):
         _, lines = _fit_name(draw, name, COLUMN_RIGHT - COLUMN_LEFT)
         assert " ".join(lines) == name
+
+
+def test_cached_portrait_without_cues_gets_cues_only(tmp_path: Path) -> None:
+    import json
+
+    config = config_at(tmp_path)
+    tz = config.timezone
+    row = Detection("Haliaeetus leucocephalus", "Bald Eagle", datetime(2026, 12, 7, 8, tzinfo=tz), 0.9)
+    detector = FakeDetector([row])
+    now = datetime(2026, 12, 7, 0, 5, tzinfo=tz)
+    update_cards(config, now=now, detector=detector, generator=FakeGenerator())
+    metadata = config.cache_dir / "metadata" / "haliaeetus_leucocephalus.json"
+    portrait = config.cache_dir / "portraits" / "haliaeetus_leucocephalus.png"
+    data = json.loads(metadata.read_text())
+    metadata.write_text(json.dumps({**data, "identification_cues": ""}))
+    portrait_bytes = portrait.read_bytes()
+
+    generator = FakeGenerator()
+    update_cards(config, now=now, detector=detector, generator=generator)
+
+    assert generator.portrait_calls == 0
+    assert generator.cue_calls == 1
+    assert portrait.read_bytes() == portrait_bytes
+    assert json.loads(metadata.read_text())["identification_cues"].startswith("Bold white head")

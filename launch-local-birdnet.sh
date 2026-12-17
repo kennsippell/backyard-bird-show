@@ -3,6 +3,10 @@ set -Eeuo pipefail
 
 APP_DIR="$HOME/birdnet-go-app"
 COMPOSE_URL="https://raw.githubusercontent.com/tphakala/birdnet-go/main/Docker/docker-compose.yml"
+# Address the web UI listens on: 127.0.0.1 = this machine only,
+# 0.0.0.0 = reachable from the local network.
+BIND_ADDR="${BIRDNET_BIND_ADDR:-127.0.0.1}"
+[[ "$BIND_ADDR" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "BIRDNET_BIND_ADDR must be an IPv4 address" >&2; exit 1; }
 
 command -v docker >/dev/null || { echo "Docker is required" >&2; exit 1; }
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
@@ -16,13 +20,12 @@ cd "$APP_DIR"
 
 if [[ ! -f docker-compose.yml ]]; then
   curl -fsSL "$COMPOSE_URL" -o docker-compose.yml
-  sed -i \
-    -e 's#ghcr.io/tphakala/birdnet-go:nightly#ghcr.io/tphakala/birdnet-go:latest#' \
-    -e 's#      - "${WEB_PORT:-8080}:8080"#      - "127.0.0.1:${WEB_PORT:-8080}:8080"#' \
-    docker-compose.yml
+  sed -i 's#ghcr.io/tphakala/birdnet-go:nightly#ghcr.io/tphakala/birdnet-go:latest#' docker-compose.yml
 fi
-if ! grep -Fq '127.0.0.1:${WEB_PORT:-8080}:8080' docker-compose.yml; then
-  echo "Compose file is not bound to localhost; inspect $APP_DIR/docker-compose.yml" >&2
+# (Re)apply the bind address on every run, so changing it takes effect.
+sed -i -E "s#^(\s*- \")([0-9.]+:)?(\\\$\{WEB_PORT:-8080\}:8080\")#\1${BIND_ADDR}:\3#" docker-compose.yml
+if ! grep -Fq "\"${BIND_ADDR}:\${WEB_PORT:-8080}:8080\"" docker-compose.yml; then
+  echo "Could not bind the web port to $BIND_ADDR; inspect $APP_DIR/docker-compose.yml" >&2
   exit 1
 fi
 
@@ -49,4 +52,8 @@ docker compose config --quiet
 docker compose pull
 docker compose up -d
 docker compose ps
-printf '\nOpen http://127.0.0.1:8080 and select the microphone in BirdNET-Go audio settings.\n'     
+if [[ "$BIND_ADDR" == 127.0.0.1 ]]; then
+  printf '\nOpen http://127.0.0.1:8080 and select the microphone in BirdNET-Go audio settings.\n'
+else
+  printf '\nOpen http://%s.local:8080 from your network and select the microphone in BirdNET-Go audio settings.\n' "$(hostname)"
+fi     
