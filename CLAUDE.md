@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`bird-cards` is a nightly one-shot job that runs on a Raspberry Pi next to BirdNET-Go. It pulls the last 14 local calendar days of detections from BirdNET-Go's HTTP API, keeps those at confidence ≥ 0.75, and renders one 1920×1080 PNG "card" per species (or a single quiet-backyard card if none) into a folder that a photo frame (Fotoo) reads over a read-only Samba share (`bird-cards`, user `birdframe`, set up by `deploy/setup-pi.sh` via `/etc/samba/bird-cards.conf`). Species portraits and ID cues are generated once via Google Gemini and cached forever.
+`bird-cards` is a nightly one-shot job that runs on a Raspberry Pi next to BirdNET-Go. It pulls the 14 complete local calendar days before the run (the window ends yesterday, so the 00:05 run never shows a near-empty today) of detections from BirdNET-Go's HTTP API, keeps those at confidence ≥ 0.75, and renders one 1920×1080 PNG "card" per species (or a single quiet-backyard card if none) into a folder that a photo frame (Fotoo) reads over a read-only Samba share (`bird-cards`, user `birdframe`, set up by `deploy/setup-pi.sh` via `/etc/samba/bird-cards.conf`). Species portraits and ID cues are generated once via Google Gemini and cached forever.
 
 Deployment: one copy per site (Winnipeg and Kenora Pis), each with its own `/etc/bird-cards/site.toml` (installed by `deploy/push-to-pi.sh` from local `config.toml` or `--config FILE`, with `[paths]` rewritten to `/srv/bird-cards`), run by `deploy/bird-cards.timer` at 00:05 local time. See README.md for Pi install steps.
 

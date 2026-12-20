@@ -18,8 +18,10 @@ from bird_cards.service import _aggregate, update_cards
 class FakeDetector:
     def __init__(self, rows: list[Detection]) -> None:
         self.rows = rows
+        self.requested: tuple[date, date] | None = None
 
     def list_detections(self, start: date, end: date) -> list[Detection]:
+        self.requested = (start, end)
         return self.rows
 
 
@@ -94,7 +96,7 @@ def test_card_creation_caches_portrait_and_prunes_expired_cards(tmp_path: Path) 
             Detection(
                 "Turdus migratorius",
                 "American Robin",
-                datetime(2026, 12, 7, 8, tzinfo=tz),
+                datetime(2026, 12, 6, 8, tzinfo=tz),
                 0.9,
             )
         ]
@@ -121,7 +123,7 @@ def test_cached_portrait_is_reused_on_next_update(tmp_path: Path) -> None:
     row = Detection(
         "Turdus migratorius",
         "American Robin",
-        datetime(2026, 12, 7, 8, tzinfo=tz),
+        datetime(2026, 12, 6, 8, tzinfo=tz),
         0.9,
     )
     detector = FakeDetector([row])
@@ -235,7 +237,7 @@ def test_cached_portrait_without_cues_gets_cues_only(tmp_path: Path) -> None:
 
     config = config_at(tmp_path)
     tz = config.timezone
-    row = Detection("Haliaeetus leucocephalus", "Bald Eagle", datetime(2026, 12, 7, 8, tzinfo=tz), 0.9)
+    row = Detection("Haliaeetus leucocephalus", "Bald Eagle", datetime(2026, 12, 6, 8, tzinfo=tz), 0.9)
     detector = FakeDetector([row])
     now = datetime(2026, 12, 7, 0, 5, tzinfo=tz)
     update_cards(config, now=now, detector=detector, generator=FakeGenerator())
@@ -297,3 +299,18 @@ def test_collage_with_many_species_stays_within_card(tmp_path: Path) -> None:
     with Image.open(tmp_path / "collage.png") as image:
         assert image.size == (1920, 1080)
     assert _collage_grid(60)[2] < COLLAGE_MIN_CELL  # i.e. the cap really was exercised
+
+
+def test_window_is_the_last_14_complete_days(tmp_path: Path) -> None:
+    config = config_at(tmp_path)
+    tz = config.timezone
+    now = datetime(2026, 12, 7, 0, 5, tzinfo=tz)
+    today = Detection("Turdus migratorius", "American Robin", datetime(2026, 12, 7, 0, 1, tzinfo=tz), 0.9)
+    yesterday = Detection("Corvus corax", "Common Raven", datetime(2026, 12, 6, 23, 50, tzinfo=tz), 0.9)
+    detector = FakeDetector([today, yesterday])
+
+    update_cards(config, now=now, detector=detector, generator=FakeGenerator())
+
+    assert detector.requested == (date(2026, 11, 23), date(2026, 12, 6))
+    assert (config.output_dir / "bird-corvus_corax.png").is_file()
+    assert not (config.output_dir / "bird-turdus_migratorius.png").exists()

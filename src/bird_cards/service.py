@@ -163,7 +163,9 @@ def update_cards(
     generator: GoogleImageGenerator | None = None,
 ) -> list[Path]:
     local_now = (now or datetime.now(config.timezone)).astimezone(config.timezone)
-    end = local_now.date()
+    # Complete days only: the window ends yesterday. Including today would leave
+    # the last day nearly empty, since the job runs just after midnight.
+    end = local_now.date() - timedelta(days=1)
     start = end - timedelta(days=config.window_days - 1)
     days = [start + timedelta(days=offset) for offset in range(config.window_days)]
 
@@ -224,6 +226,7 @@ def update_cards(
                     config.display_address,
                     config.timezone,
                     days,
+                    local_now.date(),
                 )
             # Built only from the portraits above: no extra image generation.
             if len(species_cards) >= 2:

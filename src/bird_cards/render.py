@@ -218,7 +218,10 @@ def render_species_card(
     display_address: str,
     timezone: ZoneInfo,
     days: list[date],
+    today: date | None = None,
 ) -> None:
+    """today (the run date, for "Today"/"Yesterday" wording) defaults to the day after the window."""
+    today = today or days[-1] + timedelta(days=1)
     canvas = _paper((WIDTH, HEIGHT))
     with Image.open(card.portrait_path) as source:
         portrait = ImageOps.contain(source.convert("RGB"), (900, 880), Image.Resampling.LANCZOS)
@@ -273,7 +276,7 @@ def render_species_card(
     _draw_centered(col, "14-DAY SIGHTING RECORD", y, _font(29, "SemiBold"), tracking=1)
     y += 52
     heard_days = sum(1 for day in days if card.daily_counts.get(day, 0) > 0)
-    _label_value(col, (text_left, y), "LAST HEARD:", _when(card.last_heard.astimezone(timezone), days[-1]))
+    _label_value(col, (text_left, y), "LAST HEARD:", _when(card.last_heard.astimezone(timezone), today))
     y += 44
     _label_value(col, (text_left, y), "DAYS HEARD:", f"{heard_days} of the last {len(days)} days")
     y += 60
