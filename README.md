@@ -20,8 +20,8 @@ is a separate dependency; its upstream repository currently lists CC BY-NC-SA 4.
 ## Pi layout
 
 Run one copy per site, with a different `/etc/bird-cards/site.toml` on the
-Winnipeg and Kenora Pis. Set each BirdNET-Go instance's timezone to match the
-site (`America/Winnipeg` is suitable for both). The card program only writes
+Winnipeg and Kenora Pis. The site's timezone is set only in its config
+(`[site].timezone`); setup applies it to the Pi and to BirdNET-Go. The card program only writes
 the image folder; configure your own network share and point Fotoo at it.
 
 The Gemini API key and optional BirdNET-Go password are read from environment
@@ -34,8 +34,10 @@ GEMINI_API_KEY=replace-with-your-key
 BIRDNET_GO_PASSWORD=replace-with-detector-password
 ```
 
-Copy `config.example.toml` to `/etc/bird-cards/site.toml` and set the site's
-name/address, detector URL, and paths. Keep the two sites' configs separate.
+Copy `config.example.toml` to `config.toml` on this computer and set the site's
+name, display address, timezone and detector URL; `deploy/push-to-pi.sh` installs
+it as `/etc/bird-cards/site.toml` with `[paths]` pointed at `/srv/bird-cards`.
+Keep the two sites' configs in separate files (pass `--config FILE`).
 
 ## Install
 
@@ -45,12 +47,15 @@ From this computer, once you can SSH into the Pi:
 
 ```sh
 deploy/push-to-pi.sh birds@bird-saver.local      # add --skip-birdnet to leave out BirdNET-Go
+deploy/push-to-pi.sh birds@kenora.local --config kenora.toml   # another site's config
 ```
 
 This copies the project (only git-tracked/unignored files, so no local secrets
-or caches) to `~/bird-cards` on the Pi and runs `deploy/setup-pi.sh` there with
-sudo. The setup script sets the timezone (`SITE_TZ`, default
-`America/Winnipeg`), creates the `birdcards` user, folders, venv, config and
+or caches) plus the site config (`config.toml` unless `--config` is given) to
+`~/bird-cards` on the Pi and runs `deploy/setup-pi.sh` there with sudo. The
+setup script installs the config as `/etc/bird-cards/site.toml` (overwriting
+the Pi's copy, with `[paths]` set to `/srv/bird-cards`), sets the Pi's and
+BirdNET-Go's timezone from it, creates the `birdcards` user, folders, venv and
 systemd timer, prompts for the Gemini
 key, and installs Docker and BirdNET-Go via `launch-local-birdnet.sh` if a
 microphone is attached. BirdNET-Go's web UI is published on the LAN at
@@ -58,7 +63,7 @@ microphone is attached. BirdNET-Go's web UI is published on the LAN at
 `setup-pi.sh` directly to keep it Pi-only); turn on its login settings, since
 anyone on the network can otherwise change them. It is safe to re-run to deploy
 code updates. It does
-not edit `site.toml` or set up the network share; it prints those next steps.
+not set up the network share; it prints that next step.
 
 ### Deployment scripts
 
@@ -67,11 +72,11 @@ Scripts marked "this computer" take an optional `[user@host]`, defaulting to
 
 | Script | Runs on | What it does |
 |---|---|---|
-| `deploy/push-to-pi.sh` | this computer | Copies the project to the Pi and runs `setup-pi.sh` there, for first install and every code update. |
+| `deploy/push-to-pi.sh` | this computer | Copies the project and `config.toml` (or `--config FILE`) to the Pi and runs `setup-pi.sh` there, for first install, code updates and config changes. |
 | `deploy/run-on-pi.sh` | this computer | Runs the nightly card job on the Pi now, following its log and reporting success or failure. |
 | `deploy/view-cards-on-pi.sh` | this computer | Copies the Pi's current cards to `~/bird-cards-preview` (or a given folder) and opens it. |
-| `launch-local-birdnet.sh` | the Pi or this computer | Sets up and starts BirdNET-Go in Docker, bound to `127.0.0.1` unless `BIRDNET_BIND_ADDR` is set. |
-| `deploy/setup-pi.sh` | the Pi (sudo) | Installs or updates bird-cards, its nightly timer and BirdNET-Go, keeping existing config, secrets and cache. |
+| `launch-local-birdnet.sh` | the Pi or this computer | Sets up and starts BirdNET-Go in Docker, bound to `127.0.0.1` unless `BIRDNET_BIND_ADDR` is set, in the timezone `BIRDNET_TZ` (default: this machine's). |
+| `deploy/setup-pi.sh` | the Pi (sudo) | Installs or updates bird-cards, its nightly timer and BirdNET-Go, keeping secrets and cache; installs the site config given with `--config`, otherwise keeps the existing one. |
 
 ## Image-generation cost
 

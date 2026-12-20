@@ -6,6 +6,10 @@ COMPOSE_URL="https://raw.githubusercontent.com/tphakala/birdnet-go/main/Docker/d
 # Address the web UI listens on: 127.0.0.1 = this machine only,
 # 0.0.0.0 = reachable from the local network.
 BIND_ADDR="${BIRDNET_BIND_ADDR:-127.0.0.1}"
+# BirdNET-Go's timezone: BIRDNET_TZ (setup-pi.sh passes the site config's), else this machine's.
+BIRDNET_TZ="${BIRDNET_TZ:-$(timedatectl show -p Timezone --value 2>/dev/null || true)}"
+[[ -n "$BIRDNET_TZ" ]] || BIRDNET_TZ="$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##')"
+[[ -n "$BIRDNET_TZ" ]] || { echo "Could not tell this machine's timezone; set BIRDNET_TZ" >&2; exit 1; }
 [[ "$BIND_ADDR" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "BIRDNET_BIND_ADDR must be an IPv4 address" >&2; exit 1; }
 
 command -v docker >/dev/null || { echo "Docker is required" >&2; exit 1; }
@@ -33,8 +37,12 @@ touch .env
 add_default() {
   grep -q "^$1=" .env || printf '%s=%s\n' "$1" "$2" >> .env
 }
+set_env() {  # replace on every run, so a changed value takes effect
+  { grep -v "^$1=" .env || true; printf '%s=%s\n' "$1" "$2"; } > .env.tmp
+  mv .env.tmp .env
+}
 add_default WEB_PORT 8080
-add_default TZ America/Winnipeg
+set_env TZ "$BIRDNET_TZ"
 add_default BIRDNET_UID "$(id -u)"
 add_default BIRDNET_GID "$(id -g)"
 add_default AUDIO_GID "$AUDIO_GID"

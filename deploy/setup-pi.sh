@@ -3,31 +3,36 @@
 # BirdNET-Go in Docker unless --skip-birdnet is given.
 #
 # Run on the Pi, from a copy of this project, as your login user via sudo:
-#   sudo bash deploy/setup-pi.sh [--skip-birdnet]
+#   sudo bash deploy/setup-pi.sh [--config FILE] [--skip-birdnet]
 # (deploy/push-to-pi.sh does the copy and runs this for you.)
 #
-# Safe to re-run: existing site config, secrets, cache, output and the
-# BirdNET-Go setup are kept; the bird-cards code is updated in place.
+# --config FILE installs FILE as the site config, with its [paths] pointed at
+# /srv/bird-cards. The system and BirdNET-Go timezone come from the site config.
+# Safe to re-run: secrets, cache, output and the BirdNET-Go setup are kept, as
+# is the site config unless --config is given; the code is updated in place.
 set -Eeuo pipefail
 
-SITE_TZ="${SITE_TZ:-America/Winnipeg}"
 # 0.0.0.0 = BirdNET-Go web UI reachable from the LAN; 127.0.0.1 = Pi only.
 BIRDNET_BIND_ADDR="${BIRDNET_BIND_ADDR:-0.0.0.0}"
 APP_DIR=/opt/bird-cards
 ETC_DIR=/etc/bird-cards
 DATA_DIR=/srv/bird-cards
 INSTALL_BIRDNET=1
+CONFIG_SRC=""
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --skip-birdnet) INSTALL_BIRDNET=0 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
-    *) die "unknown option: $arg" ;;
+    --config) [[ $# -ge 2 ]] || die "--config needs a file"; CONFIG_SRC="$2"; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) die "unknown option: $1" ;;
   esac
+  shift
 done
+[[ -z "$CONFIG_SRC" || -f "$CONFIG_SRC" ]] || die "config file not found: $CONFIG_SRC"
 
 [[ $EUID -eq 0 ]] || die "run with sudo: sudo bash $0"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,9 +42,6 @@ ADMIN="${SUDO_USER:-}"
 if (( INSTALL_BIRDNET )) && [[ -z "$ADMIN" || "$ADMIN" == root ]]; then
   die "run via sudo from your normal login user (BirdNET-Go is set up in that user's home), or pass --skip-birdnet"
 fi
-
-step "Setting timezone to $SITE_TZ"
-timedatectl set-timezone "$SITE_TZ"
 
 step "Installing system packages"
 pkgs=(python3-venv python3-pip)
@@ -78,7 +80,24 @@ as_app "$APP_DIR/.venv/bin/pip" install --quiet --force-reinstall --no-deps "$AP
 
 step "Configuring $ETC_DIR"
 NEEDS_CONFIG=0
-if [[ ! -f "$ETC_DIR/site.toml" ]]; then
+if [[ -n "$CONFIG_SRC" ]]; then
+  # The given settings, but with this Pi's output and cache folders.
+  tmp="$(mktemp)"
+  python3 - "$CONFIG_SRC" "$DATA_DIR" > "$tmp" <<'PY'
+import re, sys
+path, data_dir = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+for key, folder in (("output_dir", "output"), ("cache_dir", "cache")):
+    text, count = re.subn(rf'(?m)^(\s*{key}\s*=\s*).*$',
+                          lambda m: f'{m.group(1)}"{data_dir}/{folder}"', text)
+    if count != 1:
+        sys.exit(f"{path}: expected exactly one {key} setting")
+sys.stdout.write(text)
+PY
+  install -m 0644 "$tmp" "$ETC_DIR/site.toml"
+  rm -f "$tmp"
+  echo "Installed $ETC_DIR/site.toml from $CONFIG_SRC."
+elif [[ ! -f "$ETC_DIR/site.toml" ]]; then
   install -m 0644 "$SRC/config.example.toml" "$ETC_DIR/site.toml"
   NEEDS_CONFIG=1
   echo "Created $ETC_DIR/site.toml from the example."
@@ -97,6 +116,13 @@ else
 fi
 grep -q '^GEMINI_API_KEY=.' "$ETC_DIR/secrets.env" && HAS_KEY=1 || HAS_KEY=0
 
+# Loading the config also validates it. The site's timezone is set only there.
+SITE_TZ="$(as_app "$APP_DIR/.venv/bin/python" -c \
+  'import sys; from pathlib import Path; from bird_cards.config import load_config; print(load_config(Path(sys.argv[1])).timezone.key)' \
+  "$ETC_DIR/site.toml")" || die "$ETC_DIR/site.toml is not a valid config"
+step "Setting timezone to $SITE_TZ (from $ETC_DIR/site.toml)"
+timedatectl set-timezone "$SITE_TZ"
+
 step "Installing the nightly timer"
 install -m 0644 "$SRC/deploy/bird-cards.service" "$SRC/deploy/bird-cards.timer" /etc/systemd/system/
 systemctl daemon-reload
@@ -112,7 +138,7 @@ if (( INSTALL_BIRDNET )); then
   if arecord -l 2>/dev/null | grep -q '^card'; then
     # runuser picks up the new group memberships; no re-login needed.
     runuser -u "$ADMIN" -- env HOME="$(getent passwd "$ADMIN" | cut -d: -f6)" \
-      BIRDNET_BIND_ADDR="$BIRDNET_BIND_ADDR" \
+      BIRDNET_BIND_ADDR="$BIRDNET_BIND_ADDR" BIRDNET_TZ="$SITE_TZ" \
       bash "$SRC/launch-local-birdnet.sh"
     if [[ "$BIRDNET_BIND_ADDR" == 127.0.0.1 ]]; then
       BIRDNET_STATUS="running (web UI on the Pi only, at http://127.0.0.1:8080)"
@@ -127,14 +153,15 @@ fi
 step "Done"
 cat <<EOF
 bird-cards: installed; timer runs nightly at 00:05 ($SITE_TZ).
+Site config: $ETC_DIR/site.toml
 BirdNET-Go: $BIRDNET_STATUS
 
 Next steps:
 EOF
 n=1
 if (( NEEDS_CONFIG )); then
-  echo "  $((n++)). Edit the site settings (name, display_address, detector):"
-  echo "       sudo nano $ETC_DIR/site.toml"
+  echo "  $((n++)). It holds example settings. Put the site's in config.toml on your"
+  echo "       computer and re-run deploy/push-to-pi.sh (or: sudo nano $ETC_DIR/site.toml)."
 fi
 if (( ! HAS_KEY )); then
   echo "  $((n++)). Add GEMINI_API_KEY=... (and BIRDNET_GO_PASSWORD=... if needed):"
