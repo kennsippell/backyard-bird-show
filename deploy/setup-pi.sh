@@ -17,6 +17,8 @@ BIRDNET_BIND_ADDR="${BIRDNET_BIND_ADDR:-0.0.0.0}"
 APP_DIR=/opt/bird-cards
 ETC_DIR=/etc/bird-cards
 DATA_DIR=/srv/bird-cards
+SHARE_NAME=bird-cards   # read-only SMB share of $DATA_DIR/output for the photo frame
+SHARE_USER=birdframe    # the only account allowed to read it
 INSTALL_BIRDNET=1
 CONFIG_SRC=""
 
@@ -44,7 +46,7 @@ if (( INSTALL_BIRDNET )) && [[ -z "$ADMIN" || "$ADMIN" == root ]]; then
 fi
 
 step "Installing system packages"
-pkgs=(python3-venv python3-pip)
+pkgs=(python3-venv python3-pip samba)
 if (( INSTALL_BIRDNET )); then
   pkgs+=(curl alsa-utils)
   command -v docker >/dev/null || pkgs+=(docker.io docker-compose)
@@ -128,6 +130,41 @@ install -m 0644 "$SRC/deploy/bird-cards.service" "$SRC/deploy/bird-cards.timer" 
 systemctl daemon-reload
 systemctl enable --now bird-cards.timer
 
+step "Sharing $DATA_DIR/output as \\\\$(hostname)\\$SHARE_NAME (read-only)"
+id "$SHARE_USER" >/dev/null 2>&1 \
+  || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$SHARE_USER"
+cat > /etc/samba/bird-cards.conf <<SMB
+# Written by bird-cards deploy/setup-pi.sh; re-running it overwrites this file.
+[$SHARE_NAME]
+   comment = Backyard bird cards
+   path = $DATA_DIR/output
+   read only = yes
+   browseable = yes
+   guest ok = no
+   valid users = $SHARE_USER
+   # Hide the job's .bird-cards-* staging folder from the frame.
+   veto files = /.*/
+SMB
+grep -qxF 'include = /etc/samba/bird-cards.conf' /etc/samba/smb.conf \
+  || printf '\ninclude = /etc/samba/bird-cards.conf\n' >> /etc/samba/smb.conf
+testparm -s >/dev/null 2>&1 || die "Samba config is invalid; run: testparm -s"
+if ! pdbedit -L 2>/dev/null | grep -q "^$SHARE_USER:" && [[ -t 0 ]]; then
+  while :; do
+    read -rsp "Password the photo frame will use for user $SHARE_USER (Enter to set later): " pw1; echo
+    [[ -z "$pw1" ]] && break
+    read -rsp "Same password again: " pw2; echo
+    if [[ "$pw1" == "$pw2" ]]; then
+      printf '%s\n%s\n' "$pw1" "$pw1" | smbpasswd -s -a "$SHARE_USER" >/dev/null
+      break
+    fi
+    echo "Passwords differ; try again."
+  done
+  unset pw1 pw2
+fi
+pdbedit -L 2>/dev/null | grep -q "^$SHARE_USER:" && HAS_SHARE_PW=1 || HAS_SHARE_PW=0
+systemctl enable smbd >/dev/null 2>&1
+systemctl restart smbd
+
 BIRDNET_STATUS="skipped (--skip-birdnet)"
 if (( INSTALL_BIRDNET )); then
   step "Setting up BirdNET-Go for user $ADMIN"
@@ -155,6 +192,7 @@ cat <<EOF
 bird-cards: installed; timer runs nightly at 00:05 ($SITE_TZ).
 Site config: $ETC_DIR/site.toml
 BirdNET-Go: $BIRDNET_STATUS
+Photo frame share: smb://$(hostname).local/$SHARE_NAME (user $SHARE_USER, read-only)
 
 Next steps:
 EOF
@@ -181,4 +219,9 @@ fi
 echo "  $((n++)). Test a run now:"
 echo "       sudo systemctl start bird-cards.service"
 echo "       sudo journalctl -u bird-cards.service -n 50 --no-pager"
-echo "  $((n++)). Share $DATA_DIR/output on the network for the photo frame (not done by this script)."
+if (( ! HAS_SHARE_PW )); then
+  echo "  $((n++)). Set the photo frame's share password:"
+  echo "       sudo smbpasswd -a $SHARE_USER"
+fi
+echo "  $((n++)). In Fotoo, add a local network (SMB) source: server $(hostname).local"
+echo "       (or the Pi's IP), share $SHARE_NAME, user $SHARE_USER and its password."

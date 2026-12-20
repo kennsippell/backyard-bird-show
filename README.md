@@ -22,7 +22,7 @@ is a separate dependency; its upstream repository currently lists CC BY-NC-SA 4.
 Run one copy per site, with a different `/etc/bird-cards/site.toml` on the
 Winnipeg and Kenora Pis. The site's timezone is set only in its config
 (`[site].timezone`); setup applies it to the Pi and to BirdNET-Go. The card program only writes
-the image folder; configure your own network share and point Fotoo at it.
+the image folder; `setup-pi.sh` shares it read-only over SMB for Fotoo (see below).
 
 The Gemini API key and optional BirdNET-Go password are read from environment
 variables, not the TOML file. Create `/etc/bird-cards/secrets.env` with mode
@@ -62,8 +62,14 @@ microphone is attached. BirdNET-Go's web UI is published on the LAN at
 `http://<hostname>.local:8080` (set `BIRDNET_BIND_ADDR=127.0.0.1` when running
 `setup-pi.sh` directly to keep it Pi-only); turn on its login settings, since
 anyone on the network can otherwise change them. It is safe to re-run to deploy
-code updates. It does
-not set up the network share; it prints that next step.
+code updates.
+
+It also shares the cards folder read-only over SMB (Samba) as
+`smb://<hostname>.local/bird-cards`, readable only by the `birdframe` user. On
+first install it asks for that user's password (or set it later with
+`sudo smbpasswd -a birdframe`). In Fotoo, add a local network (SMB) source with
+that server, share, user and password. The job's temporary `.bird-cards-*`
+staging folder is hidden from the share.
 
 ### Deployment scripts
 
