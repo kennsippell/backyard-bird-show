@@ -252,3 +252,48 @@ def test_cached_portrait_without_cues_gets_cues_only(tmp_path: Path) -> None:
     assert generator.cue_calls == 1
     assert portrait.read_bytes() == portrait_bytes
     assert json.loads(metadata.read_text())["identification_cues"].startswith("Bold white head")
+
+
+def test_collage_uses_cached_portraits_and_follows_species_count(tmp_path: Path) -> None:
+    config = config_at(tmp_path)
+    tz = config.timezone
+    now = datetime(2026, 12, 7, 0, 5, tzinfo=tz)
+    eagle = Detection("Haliaeetus leucocephalus", "Bald Eagle", datetime(2026, 12, 6, 8, tzinfo=tz), 0.9)
+    chickadee = Detection("Poecile atricapillus", "Black-capped Chickadee", datetime(2026, 12, 5, 8, tzinfo=tz), 0.9)
+    collage = config.output_dir / "collage.png"
+
+    generator = FakeGenerator()
+    update_cards(config, now=now, detector=FakeDetector([eagle, chickadee]), generator=generator)
+    assert collage.is_file()
+    with Image.open(collage) as image:
+        assert image.size == (1920, 1080)
+    assert generator.portrait_calls == 2  # one per species card; none for the collage
+    assert generator.scene_calls == 0
+
+    # A single species: its own card is enough, so the stale collage is pruned.
+    update_cards(config, now=now, detector=FakeDetector([eagle]), generator=generator)
+    assert not collage.exists()
+
+
+def test_collage_with_many_species_stays_within_card(tmp_path: Path) -> None:
+    from bird_cards.render import COLLAGE_LABEL_RATIO, COLLAGE_MIN_CELL, _collage_grid
+
+    for count in (2, 3, 7, 12, 25, 60):
+        columns, rows, cell = _collage_grid(count)
+        assert columns * rows >= count
+        assert columns * cell <= 1920 and rows * cell * (1 + COLLAGE_LABEL_RATIO) <= 1080
+    # Enough species to trigger the "+ N more" cap still renders.
+    from bird_cards.render import SpeciesCard, render_collage
+
+    portrait = tmp_path / "portrait.png"
+    Image.new("RGB", (64, 64), "#8ca77c").save(portrait)
+    tz = ZoneInfo("America/Winnipeg")
+    days = [date(2026, 11, 24) + timedelta(days=i) for i in range(14)]
+    cards = [
+        SpeciesCard(f"Test Bird {i}", f"Genus species{i}", portrait, "", datetime(2026, 12, 6, 8, tzinfo=tz), 1, {days[i % 14]: 1})
+        for i in range(60)
+    ]
+    render_collage(cards, tmp_path / "collage.png", "Winnipeg", "Backyard", days)
+    with Image.open(tmp_path / "collage.png") as image:
+        assert image.size == (1920, 1080)
+    assert _collage_grid(60)[2] < COLLAGE_MIN_CELL  # i.e. the cap really was exercised

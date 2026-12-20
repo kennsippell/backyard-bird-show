@@ -322,6 +322,96 @@ def render_quiet_card(
     _save_image(canvas, output_path)
 
 
+# Collage grid area and limits.
+COLLAGE_TOP = 150
+COLLAGE_BOTTOM = HEIGHT - 110
+COLLAGE_SIDE = 70
+COLLAGE_MIN_CELL = 150  # below this a portrait and its name stop being legible
+# Label band under each portrait (two name lines + "N of 14 days"), as a fraction of the cell.
+COLLAGE_LABEL_RATIO = 0.42
+
+
+def _collage_grid(count: int) -> tuple[int, int, int]:
+    """Columns, rows and square cell size that make the cells as large as possible."""
+    width = WIDTH - 2 * COLLAGE_SIDE
+    height = COLLAGE_BOTTOM - COLLAGE_TOP
+    best = (1, count, 0)
+    for columns in range(1, count + 1):
+        rows = math.ceil(count / columns)
+        # Each cell is a square portrait plus the label band beneath it.
+        cell = int(min(width / columns, height / rows / (1 + COLLAGE_LABEL_RATIO)))
+        if cell > best[2]:
+            best = (columns, rows, cell)
+    return best
+
+
+def render_collage(
+    cards: list[SpeciesCard],
+    output_path: Path,
+    site_name: str,
+    display_address: str,
+    days: list[date],
+) -> None:
+    """One card showing every species of the window, using their cached portraits."""
+    canvas = _paper((WIDTH, HEIGHT))
+    draw = ImageDraw.Draw(canvas)
+    center = WIDTH // 2
+
+    def days_heard(card: SpeciesCard) -> int:
+        return sum(1 for day in days if card.daily_counts.get(day, 0) > 0)
+
+    ordered = sorted(cards, key=lambda card: (-days_heard(card), card.common_name.casefold()))
+    # Show as many as stay legible; the rest are summarised in the subtitle.
+    shown = ordered
+    while len(shown) > 1 and _collage_grid(len(shown))[2] < COLLAGE_MIN_CELL:
+        shown = shown[:-1]
+    hidden = len(ordered) - len(shown)
+
+    _draw_centered(draw, f"BIRDS OF THE LAST {len(days)} DAYS", 40, _font(46), center_x=center, tracking=2)
+    _flourish(draw, 108, half_width=200, center_x=center)
+    subtitle = f"{len(ordered)} species heard"
+    if hidden:
+        subtitle += f"; showing the {len(shown)} heard most often, + {hidden} more"
+    _draw_centered(draw, subtitle, 118, _font(24, "Italic"), fill=MUTED, center_x=center)
+
+    columns, rows, cell = _collage_grid(len(shown))
+    row_height = cell * (1 + COLLAGE_LABEL_RATIO)
+    grid_top = COLLAGE_TOP + ((COLLAGE_BOTTOM - COLLAGE_TOP) - rows * row_height) / 2
+    name_size = max(15, min(28, cell // 10))
+    name_font, note_font = _font(name_size), _font(max(13, name_size - 5), "Italic")
+    for index, card in enumerate(shown):
+        row, column = divmod(index, columns)
+        in_row = min(columns, len(shown) - row * columns)  # centre a short last row
+        row_left = center - in_row * cell / 2
+        cell_x = row_left + column * cell
+        cell_y = grid_top + row * row_height
+        with Image.open(card.portrait_path) as source:
+            size = int(cell * 0.92)
+            portrait = ImageOps.contain(source.convert("RGB"), (size, size), Image.Resampling.LANCZOS)
+        _blend_onto(
+            canvas,
+            portrait,
+            (round(cell_x + (cell - portrait.width) / 2), round(cell_y + (cell - portrait.height) / 2)),
+            feather=max(portrait.size) // 9,
+        )
+        label_center = cell_x + cell / 2
+        y = cell_y + cell + 4
+        for line in _wrap(draw, card.common_name, name_font, int(cell * 0.95))[:2]:
+            _draw_centered(draw, line, y, name_font, center_x=label_center)
+            y += name_size * 1.15
+        heard = days_heard(card)
+        _draw_centered(
+            draw, f"{heard} of {len(days)} day{'' if heard == 1 else 's'}", y + 2, note_font,
+            fill=MUTED, center_x=label_center,
+        )
+
+    _flourish(draw, HEIGHT - 82, half_width=110, center_x=center)
+    _draw_centered(
+        draw, f"{site_name}  •  {display_address}".upper(), HEIGHT - 62, _font(20), fill=MUTED, center_x=center, tracking=1
+    )
+    _save_image(canvas, output_path)
+
+
 def _save_image(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     rgb = image.convert("RGB")

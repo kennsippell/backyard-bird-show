@@ -3,7 +3,9 @@
 A local companion for BirdNET-Go. Each night it reads the previous 14 local
 calendar days of detections, keeps detections at confidence **0.75 or higher**,
 and writes one 1920×1080 PNG card per qualifying species. If there are no
-qualifying species, it writes a quiet-backyard card. Expired cards are pruned;
+qualifying species, it writes a quiet-backyard card. When two or more species
+qualify, it also writes `collage.png`, a single card showing all of them, made
+from the already-cached portraits (no extra image generation). Expired cards are pruned;
 cached portraits are kept.
 
 The renderer uses Pillow. New watercolor portraits and identification cues are

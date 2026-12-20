@@ -18,7 +18,9 @@ from PIL import Image
 from bird_cards.config import Config
 from bird_cards.detections import BirdNetGoClient, Detection
 from bird_cards.generator import GeneratedPortrait, GenerationError, GoogleImageGenerator
-from bird_cards.render import SpeciesCard, render_quiet_card, render_species_card
+from bird_cards.render import SpeciesCard, render_collage, render_quiet_card, render_species_card
+
+COLLAGE_NAME = "collage.png"
 
 log = logging.getLogger(__name__)
 
@@ -148,8 +150,9 @@ def _commit_cards(staging: Path, output_dir: Path) -> None:
     for path in output_dir.glob("bird-*.png"):
         if path.name not in new_names:
             path.unlink()
-    if "quiet-backyard.png" not in new_names:
-        (output_dir / "quiet-backyard.png").unlink(missing_ok=True)
+    for name in ("quiet-backyard.png", COLLAGE_NAME):
+        if name not in new_names:
+            (output_dir / name).unlink(missing_ok=True)
 
 
 def update_cards(
@@ -195,6 +198,7 @@ def update_cards(
                 config.display_address,
             )
         else:
+            species_cards: list[SpeciesCard] = []
             for key, item in sorted(species.items(), key=lambda pair: pair[1]["common_name"].casefold()):
                 portrait, cues = _generate_cached(
                     config.cache_dir,
@@ -212,6 +216,7 @@ def update_cards(
                     calls=item["calls"],
                     daily_counts=dict(item["daily_counts"]),
                 )
+                species_cards.append(card)
                 render_species_card(
                     card,
                     staging / f"bird-{key}.png",
@@ -220,12 +225,15 @@ def update_cards(
                     config.timezone,
                     days,
                 )
+            # Built only from the portraits above: no extra image generation.
+            if len(species_cards) >= 2:
+                render_collage(species_cards, staging / COLLAGE_NAME, config.site_name, config.display_address, days)
         _commit_cards(staging, config.output_dir)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
     cards = list(config.output_dir.glob("bird-*.png"))
-    quiet_card = config.output_dir / "quiet-backyard.png"
-    if quiet_card.is_file():
-        cards.append(quiet_card)
+    for name in ("quiet-backyard.png", COLLAGE_NAME):
+        if (config.output_dir / name).is_file():
+            cards.append(config.output_dir / name)
     return sorted(cards)
